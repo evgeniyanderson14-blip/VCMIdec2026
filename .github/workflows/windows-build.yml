@@ -1,4 +1,3 @@
-
 name: Build VCMI 1.7.5 — Magical Luck (Windows)
 
 on:
@@ -69,6 +68,7 @@ jobs:
             --build=never `
             --profile=dependencies/conan_profiles/msvc-x64 `
             --conf="tools.cmake.cmaketoolchain:generator=Ninja" `
+            --conf="tools.cmake.cmaketoolchain:extra_variables={'CMAKE_MSVC_RUNTIME_LIBRARY': 'MultiThreadedDLL'}" `
             --conf="tools.env.virtualenv:powershell=pwsh" `
             --conf="tools.microsoft.msbuild:vs_version=18" `
             -o "&:target_pre_windows10=True"
