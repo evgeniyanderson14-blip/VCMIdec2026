@@ -79,6 +79,7 @@ jobs:
         run: |
           . $env:CONANRUN_PWSH_SCRIPT
           cmake --preset windows-msvc-ninja-release
+          -DENABLE_MMAI=OFF
 
       - name: Compile
         shell: pwsh
