@@ -136,19 +136,26 @@
  void BattleEffectsController::battleTriggerEffect(const BattleTriggerEffect & bte)
 --- a/client/battle/BattleInterface.cpp
 +++ b/client/battle/BattleInterface.cpp
-@@ -408,6 +408,15 @@
+@@ -408,6 +408,21 @@
  		});
  	}
  
 +	if(sc->magicalLuck)
 +	{
-+		const Point heroPosition = sc->side == BattleSide::DEFENDER ? Point(15, 30) : Point(755, 30);
-+		addToAnimationStage(EAnimationEvents::BEFORE_HIT, [this, heroPosition]()
++		// Select the actual casting hero instead of assuming which side is on the left.
++		auto hero = sc->side == BattleSide::DEFENDER ? defendingHero : attackingHero;
++		if(hero)
 +		{
-+			effectsController->displayEffectAtPoint(EBattleEffect::GOOD_LUCK, AudioPath::builtin("GOODLUCK"), heroPosition);
-+		});
++			addToAnimationStage(EAnimationEvents::BEFORE_HIT, [this, hero]()
++			{
++				const bool heroIsOnLeft = hero->pos.center().x < hero->parent->pos.center().x;
++				const Point heroPosition = heroIsOnLeft ? Point(15, 30) : Point(755, 30);
++				effectsController->displayEffectAtPoint(EBattleEffect::GOOD_LUCK, AudioPath::builtin("GOODLUCK"), heroPosition);
++			});
++		}
 +	}
 +
  	if ( sc->activeCast )
  	{
  		const CStack * casterStack = getBattle()->battleGetStackByID(sc->casterStack);
+   
