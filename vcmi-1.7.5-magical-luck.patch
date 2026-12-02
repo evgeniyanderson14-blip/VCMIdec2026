@@ -1,0 +1,154 @@
+--- a/lib/spells/ISpellMechanics.h
++++ b/lib/spells/ISpellMechanics.h
+@@ -254,6 +254,9 @@
+ 	virtual bool isNeutralSpell() const = 0;
+ 	virtual bool isMagicalEffect() const = 0;
+ 
++	/// True when this spell cast has triggered the caster's magical luck.
++	virtual bool isMagicalLuck() const { return false; }
++
+ 	virtual int64_t adjustEffectValue(const battle::Unit * target) const = 0;
+ 	virtual int64_t applySpellBonus(int64_t value, const battle::Unit * target) const = 0;
+ 	virtual int64_t applySpecificSpellBonus(int64_t value) const = 0;
+--- a/lib/spells/BattleSpellMechanics.h
++++ b/lib/spells/BattleSpellMechanics.h
+@@ -68,12 +68,14 @@
+ 	Target canonicalizeTarget(const Target & aim) const override;
+ 
+ 	const Spell * getSpell() const override;
++	bool isMagicalLuck() const override { return magicalLuck; }
+ 
+ 	bool counteringSelector(const Bonus * bonus) const;
+ 
+ private:
+ 	std::shared_ptr<effects::Effects> effects;
+ 	std::shared_ptr<IReceptiveCheck> targetCondition;
++	bool magicalLuck = false;
+ 
+ 	battle::Units affectedUnits;
+ 	std::set<uint32_t> resistantUnitIds; // ids of units that would resist the spell (used in chain lightning computation)
+--- a/lib/spells/BattleSpellMechanics.cpp
++++ b/lib/spells/BattleSpellMechanics.cpp
+@@ -20,6 +20,8 @@
+ #include "../networkPacks/PacksForClientBattle.h"
+ #include "../networkPacks/SetStackEffect.h"
+ #include "../CStack.h"
++#include "../mapObjects/CGHeroInstance.h"
++#include "effects/Damage.h"
+ 
+ #include <vstd/RNG.h>
+ 
+@@ -446,6 +448,8 @@
+ void BattleSpellMechanics::beforeCast(BattleSpellCast & sc, vstd::RNG & rng, const Target & target)
+ {
+ 	affectedUnits.clear();
++	magicalLuck = false;
++	sc.magicalLuck = false;
+ 
+ 	Target spellTarget = transformSpellTarget(target);
+ 
+@@ -504,6 +508,24 @@
+ 			return vstd::contains(resisted, d.unitValue);
+ 		});
+ 	}
++
++	// Magical luck is a hero-only property of the Luck secondary skill.
++	// It is rolled once per spell cast, regardless of the number of targets.
++	const bool hasDirectDamageTarget = std::any_of(effectsToApply.begin(), effectsToApply.end(), [](const auto & effect)
++	{
++		return dynamic_cast<const effects::Damage *>(effect.first) && !effect.first->indirect && !effect.second.empty();
++	});
++	if(mode == Mode::HERO && hasDirectDamageTarget)
++	{
++		const CGHeroInstance * heroCaster = caster->getHeroCaster();
++		if(heroCaster)
++		{
++			const ui8 luckSkillLevel = heroCaster->getSecSkillLevel(SecondarySkill::LUCK);
++			if(luckSkillLevel > 0)
++				magicalLuck = rng.nextInt(1, 100) <= static_cast<int>(luckSkillLevel) * 10;
++		}
++	}
++	sc.magicalLuck = magicalLuck;
+ 
+ 	for(const auto * unit : resisted)
+ 		sc.resistedCres.insert(unit->unitId());
+--- a/lib/spells/effects/Damage.cpp
++++ b/lib/spells/effects/Damage.cpp
+@@ -160,8 +160,11 @@
+ 	if(chainLength > 1 && targetIndex > 0)
+ 	{
+ 		double indexedFactor = std::pow(chainFactor, static_cast<double>(targetIndex));
+-		return static_cast<int64_t>(indexedFactor * baseDamage);
+-	}
++		baseDamage = static_cast<int64_t>(indexedFactor * baseDamage);
++	}
++
++	if(m->isMagicalLuck())
++		baseDamage *= 2;
+ 
+ 	return baseDamage;
+ }
+--- a/lib/networkPacks/PacksForClientBattle.h
++++ b/lib/networkPacks/PacksForClientBattle.h
+@@ -354,6 +354,7 @@
+ 	std::set<ui32> reflectedCres; // creatures that reflected the spell (e.g. Magic Mirror spell)
+ 	si32 casterStack = -1; // -1 if not cated by creature, >=0 caster stack ID
+ 	bool castByHero = true; //if true - spell has been cast by hero, otherwise by a creature
++	bool magicalLuck = false; // spell damage was doubled by the caster's Luck secondary skill
+ 
+ 	void visitTyped(ICPackVisitor & visitor) override;
+ 
+@@ -370,6 +371,7 @@
+ 		h & casterStack;
+ 		h & castByHero;
+ 		h & activeCast;
++		h & magicalLuck;
+ 		assert(battleID != BattleID::NONE);
+ 	}
+ };
+--- a/client/battle/BattleEffectsController.h
++++ b/client/battle/BattleEffectsController.h
+@@ -74,6 +74,7 @@
+ 	//displays custom effect on the battlefield
+ 	void displayEffect(EBattleEffect effect, const BattleHex & destTile);
+ 	void displayEffect(EBattleEffect effect, const AudioPath & soundFile, const BattleHex & destTile, float transparencyFactor = 1.f);
++	void displayEffectAtPoint(EBattleEffect effect, const AudioPath & soundFile, Point position);
+ 
+ 	void battleTriggerEffect(const BattleTriggerEffect & bte);
+ 
+--- a/client/battle/BattleEffectsController.cpp
++++ b/client/battle/BattleEffectsController.cpp
+@@ -53,6 +53,15 @@
+ 	ENGINE->sound().playSound( soundFile );
+ 
+ 	owner.stacksController->addNewAnim(new EffectAnimation(owner, customAnim, destTile, 0, transparencyFactor));
++}
++
++void BattleEffectsController::displayEffectAtPoint(EBattleEffect effect, const AudioPath & soundFile, Point position)
++{
++	size_t effectID = static_cast<size_t>(effect);
++	AnimationPath customAnim = AnimationPath::builtinTODO(graphics->battleACToDef[effectID][0]);
++	ENGINE->sound().playSound(soundFile);
++	loadColorMuxers();
++	owner.stacksController->addNewAnim(new EffectAnimation(owner, customAnim, position));
+ }
+ 
+ void BattleEffectsController::battleTriggerEffect(const BattleTriggerEffect & bte)
+--- a/client/battle/BattleInterface.cpp
++++ b/client/battle/BattleInterface.cpp
+@@ -408,6 +408,15 @@
+ 		});
+ 	}
+ 
++	if(sc->magicalLuck)
++	{
++		const Point heroPosition = sc->side == BattleSide::DEFENDER ? Point(15, 30) : Point(755, 30);
++		addToAnimationStage(EAnimationEvents::BEFORE_HIT, [this, heroPosition]()
++		{
++			effectsController->displayEffectAtPoint(EBattleEffect::GOOD_LUCK, AudioPath::builtin("GOODLUCK"), heroPosition);
++		});
++	}
++
+ 	if ( sc->activeCast )
+ 	{
+ 		const CStack * casterStack = getBattle()->battleGetStackByID(sc->casterStack);
