@@ -193,7 +193,7 @@ diff --git a/lib/spells/effects/Damage.cpp b/lib/spells/effects/Damage.cpp
 index 7442507..bbe67c9 100644
 --- a/lib/spells/effects/Damage.cpp
 +++ b/lib/spells/effects/Damage.cpp
-@@ -160,9 +160,12 @@ int64_t Damage::damageForTarget(size_t targetIndex, const Mechanics * m, const b
+@@ -160,8 +160,11 @@ int64_t Damage::damageForTarget(size_t targetIndex, const Mechanics * m, const b
  	if(chainLength > 1 && targetIndex > 0)
  	{
  		double indexedFactor = std::pow(chainFactor, static_cast<double>(targetIndex));
@@ -206,5 +206,4 @@ index 7442507..bbe67c9 100644
 +
  	return baseDamage;
  }
-
  
