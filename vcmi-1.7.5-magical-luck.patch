@@ -2,10 +2,10 @@ diff --git a/client/battle/BattleEffectsController.cpp b/client/battle/BattleEff
 index 3b683fb..df4df6d 100644
 --- a/client/battle/BattleEffectsController.cpp
 +++ b/client/battle/BattleEffectsController.cpp
-@@ -55,6 +55,15 @@ void BattleEffectsController::displayEffect(EBattleEffect effect, const AudioPat
+@@ -55,6 +55,15 @@ void BattleEffectsController::displayEffect(EBattleEffect effect, const AudioPath
  	owner.stacksController->addNewAnim(new EffectAnimation(owner, customAnim, destTile, 0, transparencyFactor));
  }
- 
+
 +void BattleEffectsController::displayEffectAtPoint(EBattleEffect effect, const AudioPath & soundFile, Point position)
 +{
 +	size_t effectID = static_cast<size_t>(effect);
@@ -27,9 +27,9 @@ index 5aa708d..2ea6ee3 100644
  	void displayEffect(EBattleEffect effect, const BattleHex & destTile);
  	void displayEffect(EBattleEffect effect, const AudioPath & soundFile, const BattleHex & destTile, float transparencyFactor = 1.f);
 +	void displayEffectAtPoint(EBattleEffect effect, const AudioPath & soundFile, Point position);
- 
+
  	void battleTriggerEffect(const BattleTriggerEffect & bte);
- 
+
 diff --git a/client/battle/BattleInterface.cpp b/client/battle/BattleInterface.cpp
 index ff1b919..583d039 100644
 --- a/client/battle/BattleInterface.cpp
@@ -37,7 +37,7 @@ index ff1b919..583d039 100644
 @@ -408,6 +408,21 @@ void BattleInterface::spellCast(const BattleSpellCast * sc)
  		});
  	}
- 
+
 +	if(sc->magicalLuck)
 +	{
 +		// Select the actual casting hero instead of assuming which side is on the left.
@@ -61,33 +61,33 @@ index 015722e..0657874 100644
 --- a/config/gameConfig.json
 +++ b/config/gameConfig.json
 @@ -586,20 +586,20 @@
- 
+
  			// defines dice chance and dice size of a morale roll, based on creature's morale.
  			// Resulting chance is chanceValue / diceSize. If list contains 0 values, option will be disabled
 -			"goodMoraleChance" : [ 1, 2, 3 ],
 -			"badMoraleChance" : [ 2, 4, 6],
 -			"moraleDiceSize" : 24,
-+			"goodMoraleChance" : [ 4, 8, 12, 16, 20 ],
-+			"badMoraleChance" : [ 6, 12, 18, 24, 30 ],
-+			"moraleDiceSize" : 100,
++			"goodMoraleChance" : [ 8, 16, 24, 32, 40, 44, 48, 52, 56, 60 ],
++			"badMoraleChance" : [ 12, 24, 36, 48, 60, 66, 72, 78, 84, 90 ],
++			"moraleDiceSize" : 200,
  			// Bias for morale rolls. See abilityBias for detailed description
  			// Recommended value is around moraleDiceSize / 4
 -			"moraleBias" : 8,
-+			"moraleBias" : 25,
- 
++			"moraleBias" : 50,
+
  			// defines dice chance and dice size of a luck roll, based on creature's luck
 -			"goodLuckChance" : [ 1, 2, 3 ],
 -			"badLuckChance" : [],
 -			"luckDiceSize" : 24,
-+			"goodLuckChance" : [ 5, 10, 15, 20, 25 ],
-+			"badLuckChance" : [ 7, 14, 21, 28, 35 ],
-+			"luckDiceSize" : 100,
++			"goodLuckChance" : [ 10, 20, 30, 40, 50, 55, 60, 65, 70, 75 ],
++			"badLuckChance" : [ 14, 28, 42, 56, 70, 77, 84, 91, 98, 105 ],
++			"luckDiceSize" : 200,
  			// Bias for luck rolls. See abilityBias for detailed description
  			// Recommended value is around luckDiceSize / 4
 -			"luckBias" : 8,
-+			"luckBias" : 25,
- 			
- 
++			"luckBias" : 50,
+
+
  			// every 1 attack point damage influence in battle when attack points > defense points during creature attack
 diff --git a/lib/networkPacks/PacksForClientBattle.h b/lib/networkPacks/PacksForClientBattle.h
 index 7e61003..1cb99c5 100644
@@ -98,9 +98,9 @@ index 7e61003..1cb99c5 100644
  	si32 casterStack = -1; // -1 if not cated by creature, >=0 caster stack ID
  	bool castByHero = true; //if true - spell has been cast by hero, otherwise by a creature
 +	bool magicalLuck = false; // spell damage was doubled by the caster's Luck secondary skill
- 
+
  	void visitTyped(ICPackVisitor & visitor) override;
- 
+
 @@ -370,6 +371,7 @@ struct DLL_LINKAGE BattleSpellCast : public CPackForClient
  		h & casterStack;
  		h & castByHero;
@@ -119,22 +119,22 @@ index 308b143..5878f5f 100644
  #include "../CStack.h"
 +#include "../mapObjects/CGHeroInstance.h"
 +#include "effects/Damage.h"
- 
+
  #include <vstd/RNG.h>
- 
+
 @@ -446,6 +448,8 @@ void BattleSpellMechanics::cast(ServerCallback * server, const Target & target)
  void BattleSpellMechanics::beforeCast(BattleSpellCast & sc, vstd::RNG & rng, const Target & target)
  {
  	affectedUnits.clear();
 +	magicalLuck = false;
 +	sc.magicalLuck = false;
- 
+
  	Target spellTarget = transformSpellTarget(target);
- 
-@@ -505,6 +509,24 @@ void BattleSpellMechanics::beforeCast(BattleSpellCast & sc, vstd::RNG & rng, con
+
+@@ -505,6 +509,24 @@ void BattleSpellMechanics::beforeCast(BattleSpellCast & sc, vstd::RNG & rng, const Target & target)
  		});
  	}
- 
+
 +	// Magical luck is a hero-only property of the Luck secondary skill.
 +	// It is rolled once per spell cast, regardless of the number of targets.
 +	const bool hasDirectDamageTarget = std::any_of(effectsToApply.begin(), effectsToApply.end(), [](const auto & effect)
@@ -155,24 +155,24 @@ index 308b143..5878f5f 100644
 +
  	for(const auto * unit : resisted)
  		sc.resistedCres.insert(unit->unitId());
- 
+
 diff --git a/lib/spells/BattleSpellMechanics.h b/lib/spells/BattleSpellMechanics.h
-index ef72cde..fe0ffd7 100644
+index ef72cde..0feffd7 100644
 --- a/lib/spells/BattleSpellMechanics.h
 +++ b/lib/spells/BattleSpellMechanics.h
 @@ -68,12 +68,14 @@ public:
  	Target canonicalizeTarget(const Target & aim) const override;
- 
+
  	const Spell * getSpell() const override;
 +	bool isMagicalLuck() const override { return magicalLuck; }
- 
+
  	bool counteringSelector(const Bonus * bonus) const;
- 
+
  private:
  	std::shared_ptr<effects::Effects> effects;
  	std::shared_ptr<IReceptiveCheck> targetCondition;
 +	bool magicalLuck = false;
- 
+
  	battle::Units affectedUnits;
  	std::set<uint32_t> resistantUnitIds; // ids of units that would resist the spell (used in chain lightning computation)
 diff --git a/lib/spells/ISpellMechanics.h b/lib/spells/ISpellMechanics.h
@@ -182,7 +182,7 @@ index 4c69cbb..41f72c8 100644
 @@ -254,6 +254,9 @@ public:
  	virtual bool isNeutralSpell() const = 0;
  	virtual bool isMagicalEffect() const = 0;
- 
+
 +	/// True when this spell cast has triggered the caster's magical luck.
 +	virtual bool isMagicalLuck() const { return false; }
 +
@@ -193,17 +193,15 @@ diff --git a/lib/spells/effects/Damage.cpp b/lib/spells/effects/Damage.cpp
 index 7442507..bbe67c9 100644
 --- a/lib/spells/effects/Damage.cpp
 +++ b/lib/spells/effects/Damage.cpp
-@@ -160,8 +160,11 @@ int64_t Damage::damageForTarget(size_t targetIndex, const Mechanics * m, const b
+@@ -160,8 +160,11 @@ int64_t Damage::damageForTarget(size_t targetIndex, const Mechanics * m, const battle::Unit * target) const
  	if(chainLength > 1 && targetIndex > 0)
  	{
  		double indexedFactor = std::pow(chainFactor, static_cast<double>(targetIndex));
 -		return static_cast<int64_t>(indexedFactor * baseDamage);
 +		baseDamage = static_cast<int64_t>(indexedFactor * baseDamage);
  	}
- 
+
 +	if(m->isMagicalLuck())
 +		baseDamage *= 2;
 +
  	return baseDamage;
- }
- 
